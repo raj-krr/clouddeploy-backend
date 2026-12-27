@@ -1,0 +1,17 @@
+node_modules
+dist
+logs
+backups
+.git
+.github
+.env
+.env.*
+!.env.example
+docs
+postman
+scripts
+tests
+*.md
+*.log
+*.pem
+*.key
