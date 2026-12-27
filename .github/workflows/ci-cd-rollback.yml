@@ -1,0 +1,226 @@
+name: CI / CD with Automated Rollback
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      rollback_tag:
+        description: "Optional image tag (commit SHA) to roll back to instead of deploying latest"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: clouddeploy-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  ci:
+    name: Typecheck, Build, Test & Docker Validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Run automated tests
+        run: npm test
+
+      - name: Validate Dockerfile build (no push)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          tags: clouddeploy-backend:ci-check
+
+      - name: Validate Docker Compose syntax
+        env:
+          MONGO_ROOT_USER: ci_root
+          MONGO_ROOT_PASSWORD: ci_root_password_placeholder
+          MONGO_APP_USER: ci_app
+          MONGO_APP_PASSWORD: ci_app_password_placeholder
+          MONGO_DB_NAME: clouddeploy
+        run: docker compose config -q
+
+  publish:
+    name: Build & Push Image to GHCR
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      image_tag: ${{ steps.meta.outputs.sha_tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute immutable SHA tag
+        id: meta
+        run: |
+          LOWER_IMAGE="$(echo "${{ env.IMAGE_NAME }}" | tr '[:upper:]' '[:lower:]')"
+          SHA_TAG="sha-${GITHUB_SHA::12}"
+          echo "lower_image=${LOWER_IMAGE}" >> "$GITHUB_OUTPUT"
+          echo "sha_tag=${SHA_TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          build-args: |
+            APP_VERSION=${{ steps.meta.outputs.sha_tag }}
+          tags: |
+            ${{ env.REGISTRY }}/${{ steps.meta.outputs.lower_image }}:${{ steps.meta.outputs.sha_tag }}
+            ${{ env.REGISTRY }}/${{ steps.meta.outputs.lower_image }}:latest
+
+  deploy:
+    name: Deploy to EC2 (with Auto-Rollback)
+    needs: [ci, publish]
+    if: |
+      always() &&
+      needs.ci.result == 'success' &&
+      (needs.publish.result == 'success' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Check if EC2 deployment secrets are configured
+        id: check_secrets
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+        run: |
+          if [[ -n "$EC2_HOST" && -n "$EC2_USER" && -n "$EC2_SSH_KEY" ]]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "EC2 secrets (EC2_HOST, EC2_USER, EC2_SSH_KEY) not set yet; skipping SSH deploy."
+          fi
+
+      - name: Determine target image tag
+        id: target
+        if: steps.check_secrets.outputs.configured == 'true'
+        run: |
+          LOWER_IMAGE="$(echo "${{ env.IMAGE_NAME }}" | tr '[:upper:]' '[:lower:]')"
+          if [[ -n "${{ inputs.rollback_tag }}" ]]; then
+            TAG="${{ inputs.rollback_tag }}"
+            MODE="manual_rollback"
+          else
+            TAG="${{ needs.publish.outputs.image_tag }}"
+            MODE="deploy"
+          fi
+          echo "lower_image=${LOWER_IMAGE}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "mode=${MODE}" >> "$GITHUB_OUTPUT"
+          echo "Target: ${REGISTRY}/${LOWER_IMAGE}:${TAG} (${MODE})"
+
+      - name: Deploy over SSH with health gate and automatic rollback
+        if: steps.check_secrets.outputs.configured == 'true'
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          TARGET_IMAGE: ${{ env.REGISTRY }}/${{ steps.target.outputs.lower_image }}
+          TARGET_TAG: ${{ steps.target.outputs.tag }}
+          DEPLOY_MODE: ${{ steps.target.outputs.mode }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          port: ${{ secrets.EC2_SSH_PORT || 22 }}
+          envs: TARGET_IMAGE,TARGET_TAG,DEPLOY_MODE,GHCR_TOKEN,GHCR_USER
+          script: |
+            set -euo pipefail
+            cd /opt/clouddeploy
+
+            echo "${GHCR_TOKEN}" | docker login ghcr.io -u "${GHCR_USER}" --password-stdin
+
+            PREVIOUS_TAG=""
+            if [[ -f .last_healthy_tag ]]; then
+              PREVIOUS_TAG="$(cat .last_healthy_tag)"
+            fi
+            echo "Previous healthy tag: ${PREVIOUS_TAG:-<none>}"
+            echo "Deploying (${DEPLOY_MODE}): ${TARGET_IMAGE}:${TARGET_TAG}"
+
+            wait_for_ready() {
+              local port="${HTTP_PORT:-8080}"
+              for i in $(seq 1 18); do
+                code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${port}/ready" || true)"
+                if [[ "${code}" == "200" ]]; then
+                  echo "Readiness probe passed (HTTP 200) on attempt ${i}."
+                  return 0
+                fi
+                echo "Waiting for /ready (attempt ${i}/18, got HTTP ${code})..."
+                sleep 5
+              done
+              return 1
+            }
+
+            if [[ -f .env ]]; then
+              set -a
+              # shellcheck disable=SC1091
+              source .env
+              set +a
+            fi
+
+            export API_IMAGE="${TARGET_IMAGE}"
+            export IMAGE_TAG="${TARGET_TAG}"
+            docker compose pull api
+            docker compose up -d --no-deps --remove-orphans api
+
+            if wait_for_ready; then
+              echo "${TARGET_TAG}" > .last_healthy_tag
+              echo "Deployment succeeded! Updated .last_healthy_tag=${TARGET_TAG}"
+              docker image prune -f >/dev/null 2>&1 || true
+              exit 0
+            fi
+
+            echo "ERROR: Readiness check failed for ${TARGET_TAG}!"
+            docker logs --tail 40 clouddeploy-api || true
+
+            if [[ -n "${PREVIOUS_TAG}" && "${PREVIOUS_TAG}" != "${TARGET_TAG}" ]]; then
+              echo "Rolling back to previous healthy tag: ${PREVIOUS_TAG}"
+              export API_IMAGE="${TARGET_IMAGE}"
+              export IMAGE_TAG="${PREVIOUS_TAG}"
+              docker compose pull api
+              docker compose up -d --no-deps api
+              if wait_for_ready; then
+                echo "Automatic rollback to ${PREVIOUS_TAG} succeeded!"
+              else
+                echo "CRITICAL: Rollback readiness check also failed! Immediate intervention required."
+              fi
+            else
+              echo "No previous healthy tag available for automatic rollback."
+            fi
+
+            exit 1

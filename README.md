@@ -1,0 +1,176 @@
+# CloudDeploy — Backend Deployment & Infrastructure Management
+
+> Technical Assessment Project for **Backend & DevOps Intern** at **NEXU Technologies Private Limited** (`https://nexutech.in`).
+
+CloudDeploy is a production-grade **Node.js + Express + TypeScript + MongoDB** REST API paired with full **Docker Compose**, **Nginx reverse proxy**, **TLS/Certbot**, **MongoDB security & backup/restore**, **GitHub Actions CI/CD with automated rollback**, and **AWS Free Tier (EC2, S3, IAM, CloudWatch)** infrastructure runbooks.
+
+![CloudDeploy System Architecture](docs/architecture.svg)
+
+---
+
+## Features & Assessment Coverage
+
+| Requirement | Implementation |
+|---|---|
+| **Backend Development** | Modular Express + TypeScript API (`routes → validators → controllers → services → models`), full CRUD on `/api/v1/services`, `/health` & `/ready` probes, Zod env + request validation, global error handler, Pino structured JSON logs with secret redaction and `X-Request-Id` tracing |
+| **AWS Cloud Infrastructure** | Free Tier EC2 runbook ([docs/aws-deployment-runbook.md](docs/aws-deployment-runbook.md)), Security Groups + UFW + Fail2Ban, host Nginx reverse proxy + Certbot SSL ([nginx/ec2-ssl.conf](nginx/ec2-ssl.conf)), reboot persistence ([systemd/clouddeploy.service](systemd/clouddeploy.service)), S3 encrypted backups, least-privilege IAM instance profile, CloudWatch logs & alarms |
+| **Database Management** | MongoDB 7 with retry/backoff, least-privilege app user (`readWrite` on app DB only via [docker/mongo-init.sh](docker/mongo-init.sh)), internal-only Docker network (`27017` closed), timestamped gzip backup ([scripts/backup-mongo.sh](scripts/backup-mongo.sh)) & verified restore ([scripts/restore-mongo.sh](scripts/restore-mongo.sh)) |
+| **Docker & CI/CD** | Multi-stage non-root [Dockerfile](Dockerfile) (`node:20-alpine`, `dumb-init`, `HEALTHCHECK`), hardened [docker-compose.yml](docker-compose.yml) (`read_only`, `no-new-privileges`, log rotation), GitHub Actions workflow ([.github/workflows/ci-cd-rollback.yml](.github/workflows/ci-cd-rollback.yml)) with GHCR SHA tagging, `/ready` health gate, automatic rollback on failure, and manual `rollback_tag` dispatch |
+| **Monitoring & Troubleshooting** | Correlation request IDs, structured JSON logging, failure drill script ([scripts/simulate-failure.sh](scripts/simulate-failure.sh)), gated ops simulation endpoints (`/api/v1/ops/*`), and runbook ([docs/troubleshooting-playbook.md](docs/troubleshooting-playbook.md)) |
+| **Testing & API Docs** | Automated unit & HTTP integration tests ([tests/api.test.ts](tests/api.test.ts)) and ready-to-import Postman collection ([postman/CloudDeploy.postman_collection.json](postman/CloudDeploy.postman_collection.json)) |
+
+---
+
+## Project Structure
+
+```text
+clouddeploy-backend/
+├── .github/workflows/
+│   └── ci-cd-rollback.yml          # CI tests, GHCR publish, EC2 deploy & auto-rollback
+├── docker/
+│   └── mongo-init.sh               # Least-privilege MongoDB app user bootstrap
+├── docs/
+│   ├── architecture.svg            # System & AWS architecture diagram
+│   ├── aws-deployment-runbook.md   # EC2, SG, SSL, S3, IAM, CloudWatch setup guide
+│   └── troubleshooting-playbook.md # Incident response & security checklist
+├── nginx/
+│   ├── default.conf                # Container reverse proxy (local HTTP)
+│   └── ec2-ssl.conf                # Production EC2 Nginx + Certbot TLS config
+├── postman/
+│   └── CloudDeploy.postman_collection.json
+├── scripts/
+│   ├── backup-mongo.sh             # Timestamped mongodump + optional S3 upload
+│   ├── ec2-bootstrap.sh            # Ubuntu EC2 hardening, Docker, UFW, Fail2Ban
+│   ├── restore-mongo.sh            # mongorestore + document count verification
+│   └── simulate-failure.sh         # DB drop / API crash recovery demonstration
+├── src/
+│   ├── config/                     # env.ts (Zod), logger.ts (Pino), db.ts (retry + ping)
+│   ├── controllers/                # health, service, ops controllers
+│   ├── middlewares/                # requestLogger, validate, opsAuth, notFound, globalError
+│   ├── models/                     # Mongoose DeploymentService schema + indexes
+│   ├── routes/                     # Versioned /api/v1 router + root /health, /ready
+│   ├── seed/                       # Idempotent seed script (5 sample services)
+│   ├── services/                   # CRUD business logic & pagination
+│   ├── types/                      # Domain TypeScript types & Express augmentation
+│   ├── utils/                      # ApiError, ApiResponse, asyncHandler
+│   ├── validators/                 # Strict Zod schemas (SemVer, slug, URL checks)
+│   ├── app.ts                      # Express app factory (Helmet, CORS, rate limit)
+│   └── server.ts                   # Graceful SIGTERM/SIGINT shutdown & bootstrap
+├── systemd/
+│   └── clouddeploy.service         # Auto-start Compose stack after EC2 reboot
+├── tests/
+│   └── api.test.ts                 # Node test runner unit + HTTP smoke tests
+├── .env.example
+├── .gitattributes
+├── Dockerfile
+├── docker-compose.yml
+├── package.json
+└── tsconfig.json
+```
+
+---
+
+## REST API Reference
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/` | API metadata & route directory |
+| `GET` | `/health` | Liveness probe (`200 ok`) — used by Docker `HEALTHCHECK` |
+| `GET` | `/ready` | Readiness probe (`200 healthy` / `503 degraded`) — pings MongoDB + reports memory/uptime |
+| `GET` | `/api/v1/services` | Paginated list with `?page=1&limit=10&environment=&status=&ownerTeam=&search=&sort=` |
+| `GET` | `/api/v1/services/:id` | Fetch single deployment service by ObjectId |
+| `POST` | `/api/v1/services` | Create a new deployment service (strict Zod validation) |
+| `PUT` / `PATCH` | `/api/v1/services/:id` | Update a deployment service (auto-refreshes `lastDeployedAt` on version bump) |
+| `DELETE` | `/api/v1/services/:id` | Delete a deployment service |
+| `POST` | `/api/v1/ops/simulate-error` | Trigger a logged `500` error *(requires `X-Admin-Api-Key` AND `ENABLE_FAILURE_SIMULATION=true`)* |
+| `POST` | `/api/v1/ops/simulate-crash` | Trigger controlled `exit(1)` to test auto-restart *(same guards)* |
+
+---
+
+## Quick Start (Local Development)
+
+### Prerequisites
+- Node.js `>= 20`
+- Docker Desktop (recommended for full MongoDB + Nginx stack)
+
+### Option A: Run Full Stack with Docker Compose (Recommended)
+
+```bash
+cp .env.example .env
+# Update MONGO_ROOT_PASSWORD, MONGO_APP_PASSWORD, and ADMIN_API_KEY in .env
+
+docker compose up -d --build
+docker compose ps
+curl -sS http://localhost/ready
+```
+
+Seed sample deployment services (optional):
+
+```bash
+docker exec clouddeploy-api node dist/seed/seedData.js
+```
+
+### Option B: Run TypeScript API Locally
+
+```bash
+npm install
+cp .env.example .env
+# Point MONGO_URI to your local MongoDB or MongoDB Atlas cluster
+npm run typecheck
+npm run test
+npm run dev
+```
+
+---
+
+## Backup, Restore & Failure Recovery Drills
+
+```bash
+# 1. Create compressed backup (uploads to S3 automatically if S3_BACKUP_BUCKET + IAM role are configured)
+bash scripts/backup-mongo.sh
+
+# 2. Restore backup and verify collection counts
+bash scripts/restore-mongo.sh backups/<archive-name>.archive.gz
+
+# 3. Run controlled outage & auto-restart demonstration (isolated environment only)
+bash scripts/simulate-failure.sh
+```
+
+---
+
+## AWS EC2 Production Deployment
+
+Follow the step-by-step Free Tier runbook: [docs/aws-deployment-runbook.md](docs/aws-deployment-runbook.md).
+
+Summary:
+1. Launch Ubuntu `t2.micro` / `t3.micro` with Security Group (`22` My IP, `80`, `443`).
+2. Run `sudo bash scripts/ec2-bootstrap.sh` (Docker, UFW, Fail2Ban, 2GB swap, Certbot).
+3. Configure `/opt/clouddeploy/.env` with `HTTP_PORT=8080` and strong secrets.
+4. Enable `systemd/clouddeploy.service` for reboot auto-start.
+5. Point domain DNS `A` record → EC2 IP and enable HTTPS with `nginx/ec2-ssl.conf` + Certbot.
+6. Attach least-privilege IAM instance profile for S3 backups and CloudWatch logs/alarms.
+7. Add `EC2_HOST`, `EC2_USER`, `EC2_SSH_KEY` secrets in GitHub to activate automated CI/CD deploys + rollback.
+
+---
+
+## CI/CD & Automated Rollback
+
+Every push to `main` runs [.github/workflows/ci-cd-rollback.yml](.github/workflows/ci-cd-rollback.yml):
+
+1. **CI validation:** `npm ci`, `npm run typecheck`, `npm run build`, `npm test`, `Dockerfile` build check, and `docker compose config -q`.
+2. **Image publish:** Builds and pushes an immutable `sha-<commit>` tag plus `:latest` to GitHub Container Registry (`ghcr.io`).
+3. **Health-gated deploy:** Pulls and restarts the API container over SSH, polls `/ready` until HTTP `200`, and records `.last_healthy_tag`.
+4. **Automatic rollback:** If `/ready` fails after deployment, the workflow automatically restores `.last_healthy_tag` and verifies recovery. Manual rollbacks are also supported via `workflow_dispatch` with the `rollback_tag` input.
+
+---
+
+## Verification
+
+```bash
+npm run typecheck   # Strict TypeScript type checking
+npm run build       # Compile production output to dist/
+npm test            # Unit & HTTP integration smoke tests
+```
+
+For incident response, log tracing, and the server hardening checklist, see [docs/troubleshooting-playbook.md](docs/troubleshooting-playbook.md).
+

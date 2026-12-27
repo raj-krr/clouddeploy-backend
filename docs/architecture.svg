@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 520" role="img" aria-label="CloudDeploy AWS and Docker Architecture">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#1e293b"/>
+    </linearGradient>
+    <linearGradient id="blueGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0284c7"/>
+      <stop offset="100%" stop-color="#0369a1"/>
+    </linearGradient>
+    <linearGradient id="greenGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#059669"/>
+      <stop offset="100%" stop-color="#047857"/>
+    </linearGradient>
+    <linearGradient id="amberGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#d97706"/>
+      <stop offset="100%" stop-color="#b45309"/>
+    </linearGradient>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+      <path d="M0,0 L0,6 L9,3 z" fill="#94a3b8"/>
+    </marker>
+    <marker id="arrowGreen" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+      <path d="M0,0 L0,6 L9,3 z" fill="#34d399"/>
+    </marker>
+    <style>
+      .title { font: 700 22px system-ui, -apple-system, Segoe UI, sans-serif; fill: #f8fafc; }
+      .subtitle { font: 400 13px system-ui, -apple-system, Segoe UI, sans-serif; fill: #94a3b8; }
+      .zone { fill: rgba(30, 41, 59, 0.72); stroke: #475569; stroke-width: 1.5; stroke-dasharray: 6 5; }
+      .zoneLabel { font: 600 12px system-ui, -apple-system, Segoe UI, sans-serif; fill: #38bdf8; letter-spacing: 0.08em; }
+      .cardTitle { font: 700 14px system-ui, -apple-system, Segoe UI, sans-serif; fill: #ffffff; }
+      .cardSub { font: 400 11.5px system-ui, -apple-system, Segoe UI, sans-serif; fill: #e2e8f0; }
+      .label { font: 500 11px system-ui, -apple-system, Segoe UI, sans-serif; fill: #cbd5e1; }
+    </style>
+  </defs>
+
+  <rect width="1120" height="520" rx="16" fill="url(#bg)"/>
+  <text x="36" y="42" class="title">CloudDeploy — Production Architecture (AWS Free Tier + Docker + Auto-Rollback)</text>
+  <text x="36" y="64" class="subtitle">Isolated internal DB network · Least-privilege IAM &amp; MongoDB user · TLS via Certbot · Automated GitHub Actions rollback</text>
+
+  <!-- Client -->
+  <rect x="36" y="190" width="145" height="96" rx="12" fill="#334155" stroke="#64748b" stroke-width="1.5"/>
+  <text x="108" y="226" text-anchor="middle" class="cardTitle">Clients &amp; Users</text>
+  <text x="108" y="246" text-anchor="middle" class="cardSub">Postman · curl · Apps</text>
+  <text x="108" y="264" text-anchor="middle" class="cardSub">HTTPS :443 only</text>
+
+  <!-- EC2 Zone -->
+  <rect x="225" y="100" width="590" height="285" rx="14" class="zone"/>
+  <text x="245" y="124" class="zoneLabel">AWS EC2 (UBUNTU · t2/t3.micro) · SG: 22 (My IP), 80, 443 · UFW + Fail2Ban + systemd</text>
+
+  <!-- Nginx -->
+  <rect x="248" y="182" width="145" height="112" rx="12" fill="url(#blueGrad)"/>
+  <text x="320" y="214" text-anchor="middle" class="cardTitle">Nginx Proxy</text>
+  <text x="320" y="234" text-anchor="middle" class="cardSub">Certbot TLS 1.2/1.3</text>
+  <text x="320" y="252" text-anchor="middle" class="cardSub">Rate Limit · HSTS</text>
+  <text x="320" y="270" text-anchor="middle" class="cardSub">X-Request-Id Trace</text>
+
+  <!-- Docker Network Zone -->
+  <rect x="424" y="142" width="370" height="222" rx="12" fill="rgba(15, 23, 42, 0.72)" stroke="#38bdf8" stroke-width="1.2"/>
+  <text x="440" y="164" class="label" fill="#7dd3fc">Docker Compose Stack (restart: unless-stopped)</text>
+
+  <!-- API Container -->
+  <rect x="444" y="182" width="160" height="112" rx="12" fill="#1e40af" stroke="#60a5fa" stroke-width="1.2"/>
+  <text x="524" y="212" text-anchor="middle" class="cardTitle">Express TS API</text>
+  <text x="524" y="232" text-anchor="middle" class="cardSub">Node 20 · Non-root</text>
+  <text x="524" y="250" text-anchor="middle" class="cardSub">Zod · Pino JSON Logs</text>
+  <text x="524" y="268" text-anchor="middle" class="cardSub">/health · /ready :5000</text>
+
+  <!-- Mongo Container -->
+  <rect x="634" y="182" width="142" height="112" rx="12" fill="url(#greenGrad)"/>
+  <text x="705" y="212" text-anchor="middle" class="cardTitle">MongoDB 7</text>
+  <text x="705" y="232" text-anchor="middle" class="cardSub">Internal Net Only</text>
+  <text x="705" y="250" text-anchor="middle" class="cardSub">Least-Priv User</text>
+  <text x="705" y="268" text-anchor="middle" class="cardSub">Named Volume</text>
+
+  <!-- Backup Cron Pill -->
+  <rect x="444" y="314" width="332" height="36" rx="8" fill="#1e293b" stroke="#475569" stroke-width="1"/>
+  <text x="610" y="336" text-anchor="middle" class="cardSub">cron: mongodump (.archive.gz) · restore-mongo.sh · retention</text>
+
+  <!-- AWS Managed Services -->
+  <rect x="860" y="112" width="224" height="78" rx="12" fill="url(#amberGrad)"/>
+  <text x="972" y="142" text-anchor="middle" class="cardTitle">Amazon S3</text>
+  <text x="972" y="160" text-anchor="middle" class="cardSub">AES-256 Encrypted Backups</text>
+  <text x="972" y="176" text-anchor="middle" class="cardSub">Versioning · 30d Lifecycle</text>
+
+  <rect x="860" y="206" width="224" height="78" rx="12" fill="#4f46e5"/>
+  <text x="972" y="236" text-anchor="middle" class="cardTitle">IAM Instance Profile</text>
+  <text x="972" y="254" text-anchor="middle" class="cardSub">Least-Privilege Policy</text>
+  <text x="972" y="270" text-anchor="middle" class="cardSub">Zero Static AWS Keys</text>
+
+  <rect x="860" y="300" width="224" height="78" rx="12" fill="#be185d"/>
+  <text x="972" y="330" text-anchor="middle" class="cardTitle">CloudWatch</text>
+  <text x="972" y="348" text-anchor="middle" class="cardSub">Logs · CPU/Mem/Disk Metrics</text>
+  <text x="972" y="364" text-anchor="middle" class="cardSub">Alerts &amp; Alarms</text>
+
+  <!-- CI/CD Pipeline Bar -->
+  <rect x="36" y="418" width="1048" height="76" rx="12" fill="#1e293b" stroke="#475569" stroke-width="1.5"/>
+  <text x="58" y="446" class="zoneLabel" fill="#34d399">GITHUB ACTIONS CI/CD PIPELINE</text>
+  <text x="58" y="470" class="cardSub">1. Push to main  →  2. Typecheck + Build + Tests + Compose Check  →  3. Push SHA Tag to GHCR  →  4. SSH Deploy  →  5. Poll /ready (Auto-Rollback on Failure)</text>
+
+  <!-- Arrows -->
+  <line x1="181" y1="238" x2="242" y2="238" stroke="#94a3b8" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="211" y="228" text-anchor="middle" class="label">TLS</text>
+
+  <line x1="393" y1="238" x2="438" y2="238" stroke="#94a3b8" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="604" y1="238" x2="628" y2="238" stroke="#94a3b8" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <path d="M776 332 L820 332 L820 151 L854 151" fill="none" stroke="#94a3b8" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="815" y1="245" x2="854" y2="245" stroke="#94a3b8" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="815" y1="339" x2="854" y2="339" stroke="#94a3b8" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <line x1="524" y1="418" x2="524" y2="300" stroke="#34d399" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#arrowGreen)"/>
+</svg>
