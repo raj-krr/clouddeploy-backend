@@ -26,10 +26,11 @@ echo -e "\n"
 echo "=== [3/4] Simulate MongoDB outage & verify /ready returns 503 ==="
 docker stop "${MONGO_CONTAINER}" >/dev/null
 sleep 2
-STATUS_DOWN="$(curl -s -o /tmp/ready_down.json -w "%{http_code}" "${BASE_URL}/ready" || true)"
+RAW_DOWN="$(curl -sS -w $'\n%{http_code}' "${BASE_URL}/ready" || true)"
+STATUS_DOWN="$(printf '%s\n' "${RAW_DOWN}" | tail -n 1)"
+BODY_DOWN="$(printf '%s\n' "${RAW_DOWN}" | sed '$d')"
 echo "HTTP status during DB outage: ${STATUS_DOWN}"
-cat /tmp/ready_down.json
-echo ""
+echo "${BODY_DOWN}"
 docker start "${MONGO_CONTAINER}" >/dev/null
 echo "Waiting for MongoDB + API readiness recovery..."
 for i in $(seq 1 20); do
@@ -40,12 +41,13 @@ for i in $(seq 1 20); do
   fi
   sleep 2
 done
-rm -f /tmp/ready_down.json
 echo ""
 
-echo "=== [4/4] Simulate API container crash & verify auto-restart ==="
+echo "=== [4/4] Simulate API process crash & verify auto-restart ==="
+# Note: Kill the Node process inside the container rather than `docker kill`,
+# because `restart: unless-stopped` treats `docker kill` as an intentional manual stop.
 OLD_RESTARTS="$(docker inspect -f '{{.RestartCount}}' "${API_CONTAINER}")"
-docker kill -s SIGKILL "${API_CONTAINER}" >/dev/null
+docker exec "${API_CONTAINER}" sh -c 'kill -9 $(pidof node)' >/dev/null
 sleep 5
 for i in $(seq 1 15); do
   CODE="$(curl -s -o /dev/null -w "%{http_code}" "${BASE_URL}/health" || true)"
