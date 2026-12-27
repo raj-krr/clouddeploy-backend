@@ -1,0 +1,189 @@
+{
+  "info": {
+    "name": "CloudDeploy Backend API",
+    "description": "Postman collection for the CloudDeploy Backend & DevOps Intern assessment (NEXU Technologies).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost", "type": "string" },
+    { "key": "serviceId", "value": "", "type": "string" },
+    { "key": "adminApiKey", "value": "replace_with_your_local_admin_key", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Health & Readiness",
+      "item": [
+        {
+          "name": "API Root",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/", "host": ["{{baseUrl}}"], "path": [""] }
+          }
+        },
+        {
+          "name": "Liveness Probe (/health)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/health", "host": ["{{baseUrl}}"], "path": ["health"] }
+          }
+        },
+        {
+          "name": "Readiness Probe (/ready)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/ready", "host": ["{{baseUrl}}"], "path": ["ready"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Deployment Services (CRUD)",
+      "item": [
+        {
+          "name": "Create Service",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json && json.data && json.data.id) {",
+                  "  pm.collectionVariables.set('serviceId', json.data.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Notification Dispatcher\",\n  \"slug\": \"notification-dispatcher\",\n  \"description\": \"Async email, webhook, and SMS delivery microservice with retry queues.\",\n  \"environment\": \"staging\",\n  \"version\": \"1.2.0\",\n  \"status\": \"healthy\",\n  \"repositoryUrl\": \"https://github.com/raj-krr/notification-dispatcher\",\n  \"endpointUrl\": \"https://staging-api.example.com/notifications\",\n  \"ownerTeam\": \"Platform Ops\",\n  \"replicas\": 2,\n  \"tags\": [\"messaging\", \"queue\", \"nodejs\"]\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/services",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "services"]
+            }
+          }
+        },
+        {
+          "name": "List Services (Paginated)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/services?page=1&limit=10&sort=newest",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "services"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "10" },
+                { "key": "sort", "value": "newest" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Filter Services (Production & Healthy)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/services?environment=production&status=healthy",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "services"],
+              "query": [
+                { "key": "environment", "value": "production" },
+                { "key": "status", "value": "healthy" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Service By ID",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/services/{{serviceId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "services", "{{serviceId}}"]
+            }
+          }
+        },
+        {
+          "name": "Update Service (PATCH)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"version\": \"1.2.1\",\n  \"status\": \"healthy\",\n  \"replicas\": 3\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/services/{{serviceId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "services", "{{serviceId}}"]
+            }
+          }
+        },
+        {
+          "name": "Delete Service",
+          "request": {
+            "method": "DELETE",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/services/{{serviceId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "services", "{{serviceId}}"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Validation & Troubleshooting Demos",
+      "item": [
+        {
+          "name": "Validation Error Demo (400)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"X\",\n  \"slug\": \"Bad Slug!\",\n  \"version\": \"not-semver\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/services",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "services"]
+            }
+          }
+        },
+        {
+          "name": "Simulate API 500 Error (Isolated Env Only)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "X-Admin-Api-Key", "value": "{{adminApiKey}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ops/simulate-error",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "ops", "simulate-error"]
+            }
+          }
+        },
+        {
+          "name": "Simulate Process Crash & Auto-Restart (Isolated Env Only)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "X-Admin-Api-Key", "value": "{{adminApiKey}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ops/simulate-crash",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "ops", "simulate-crash"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
