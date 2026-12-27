@@ -2,7 +2,12 @@
 
 > Technical Assessment Project for **Backend & DevOps Intern** at **NEXU Technologies Private Limited** (`https://nexutech.in`).
 
-CloudDeploy is a production-grade **Node.js + Express + TypeScript + MongoDB** REST API paired with full **Docker Compose**, **Nginx reverse proxy**, **TLS/Certbot**, **MongoDB security & backup/restore**, **GitHub Actions CI/CD with automated rollback**, and **AWS Free Tier (EC2, S3, IAM, CloudWatch)** infrastructure runbooks.
+CloudDeploy is a production-grade **Node.js + Express + TypeScript + MongoDB** REST API paired with full **Docker Compose**, **Nginx reverse proxy**, **TLS/Certbot**, **MongoDB security & backup/restore**, **GitHub Actions CI/CD with zero-downtime Blue-Green deployment & automated rollback**, and **AWS Free Tier (EC2, S3, IAM, CloudWatch)** infrastructure runbooks.
+
+- **Live API:** `https://cloud.rajkrr.dev`
+- **Liveness Probe:** `https://cloud.rajkrr.dev/health`
+- **Readiness Probe:** `https://cloud.rajkrr.dev/ready`
+- **Services Endpoint:** `https://cloud.rajkrr.dev/api/v1/services`
 
 ![CloudDeploy System Architecture](docs/architecture.svg)
 
