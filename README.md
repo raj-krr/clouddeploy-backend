@@ -9,7 +9,65 @@ CloudDeploy is a production-grade **Node.js + Express + TypeScript + MongoDB** R
 - **Readiness Probe:** `https://cloud.rajkrr.dev/ready`
 - **Services Endpoint:** `https://cloud.rajkrr.dev/api/v1/services`
 
-![CloudDeploy System Architecture](docs/architecture.svg)
+## System Architecture
+
+```mermaid
+flowchart TB
+    Client["Clients & Postman (HTTPS :443)"]
+
+    subgraph EC2["AWS EC2 Ubuntu (t2/t3.micro) · SG: 22 (My IP), 80, 443 · UFW + Fail2Ban + systemd"]
+        direction TB
+        HostNginx["Host Nginx (Let's Encrypt TLS + HSTS + Rate Limit)"]
+
+        subgraph Docker["Docker Compose Stack (restart: unless-stopped)"]
+            direction LR
+            EdgeNginx["Docker Nginx Proxy (127.0.0.1:8080 · X-Deployed-Color)"]
+            subgraph ApiSlots["Blue-Green API Slots (Node 20 · Non-root :5000)"]
+                direction TB
+                Blue["api-blue (Active / Idle)"]
+                Green["api-green (Idle / Active)"]
+            end
+            Mongo[("MongoDB 7 (Internal Network Only · Least-Priv User)")]
+        end
+
+        Cron["Daily Backup Cron (02:00 UTC · mongodump .archive.gz)"]
+    end
+
+    subgraph AWS["AWS Managed Services (Zero Static Keys)"]
+        direction TB
+        IAM["IAM Instance Profile (CloudDeployEC2Role)"]
+        S3[("Amazon S3 (AES-256 · Versioning · 30d Lifecycle)")]
+        CW["CloudWatch (Alarms & Logs)"]
+    end
+
+    Client -->|"TLS 1.2/1.3 (cloud.rajkrr.dev)"| HostNginx
+    HostNginx --> EdgeNginx
+    EdgeNginx -->|"Active Upstream"| Blue
+    EdgeNginx -.->|"Atomic Reload Cutover"| Green
+    Blue --> Mongo
+    Green --> Mongo
+    Mongo --> Cron
+    Cron -->|"IMDSv2"| S3
+    Cron -.->|"IMDSv2"| IAM
+    IAM -.-> S3
+    IAM -.-> CW
+```
+
+### CI/CD Blue-Green Deployment Flow
+
+```mermaid
+flowchart LR
+    Push["Push to main"] --> CI["CI Checks (typecheck · build · test · compose)"]
+    CI -->|"Pass"| GHCR["Push GHCR Image (sha-commit + latest)"]
+    GHCR --> SSH["SSH to EC2 (deploy-blue-green.sh)"]
+    SSH --> Idle["Start Idle Color (blue or green)"]
+    Idle --> Gate1{"Gate 1: Internal /health · /ready · /services"}
+    Gate1 -->|"Fail"| Abort["Stop Broken Container (Live Unchanged)"]
+    Gate1 -->|"Pass"| Switch["Atomic Nginx Reload (active.conf)"]
+    Switch --> Gate2{"Gate 2: Public HTTP 200 + X-Deployed-Color"}
+    Gate2 -->|"Fail"| Revert["Revert active.conf & Reload Nginx"]
+    Gate2 -->|"Pass"| Drain["Drain Old Color (5s) & Stop Container"]
+```
 
 ---
 
