@@ -153,14 +153,26 @@ Summary:
 
 ---
 
-## CI/CD & Automated Rollback
+## CI/CD & Zero-Downtime Blue-Green Deployment
 
 Every push to `main` runs [.github/workflows/ci-cd-rollback.yml](.github/workflows/ci-cd-rollback.yml):
 
-1. **CI validation:** `npm ci`, `npm run typecheck`, `npm run build`, `npm test`, `Dockerfile` build check, and `docker compose config -q`.
+1. **CI validation:** `npm ci`, `npm run typecheck`, `npm run build`, `npm test`, `Dockerfile` build check, and `docker compose --profile blue|green config -q`.
 2. **Image publish:** Builds and pushes an immutable `sha-<commit>` tag plus `:latest` to GitHub Container Registry (`ghcr.io`).
-3. **Health-gated deploy:** Pulls and restarts the API container over SSH, polls `/ready` until HTTP `200`, and records `.last_healthy_tag`.
-4. **Automatic rollback:** If `/ready` fails after deployment, the workflow automatically restores `.last_healthy_tag` and verifies recovery. Manual rollbacks are also supported via `workflow_dispatch` with the `rollback_tag` input.
+3. **Blue-Green deploy (`scripts/deploy-blue-green.sh`):**
+   - Pulls the new image and starts the **idle color** (`api-green` while `api-blue` keeps serving 100% of live traffic, or vice versa).
+   - **Gate 1 (pre-switch):** Runs internal `/health`, `/ready`, and `/api/v1/services?limit=1` smoke checks against the candidate before routing any user traffic. If any check fails, the candidate is stopped immediately and live traffic never moves.
+   - **Atomic cutover:** Updates `nginx/upstream/active.conf`, runs `nginx -t && nginx -s reload`, and exposes the active color via the `X-Deployed-Color` response header.
+   - **Gate 2 (post-switch):** Verifies live HTTP `200` + matching `X-Deployed-Color` through Nginx. On failure, immediately flips Nginx back to the previous color.
+   - **Drain & retire:** Waits for in-flight requests to drain, then stops the old color container while keeping its image cached locally for instant rollback.
+4. **Manual rollback:** Trigger `workflow_dispatch` with an explicit `rollback_tag` (or leave blank to roll back directly to `.deploy-state/previous_tag`).
+
+For local Blue-Green testing with prebuilt images:
+
+```bash
+docker build -t clouddeploy-backend:v1 .
+SKIP_PULL=true bash scripts/deploy-blue-green.sh clouddeploy-backend v1
+```
 
 ---
 

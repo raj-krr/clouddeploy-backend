@@ -58,12 +58,14 @@
   <rect x="424" y="142" width="370" height="222" rx="12" fill="rgba(15, 23, 42, 0.72)" stroke="#38bdf8" stroke-width="1.2"/>
   <text x="440" y="164" class="label" fill="#7dd3fc">Docker Compose Stack (restart: unless-stopped)</text>
 
-  <!-- API Container -->
-  <rect x="444" y="182" width="160" height="112" rx="12" fill="#1e40af" stroke="#60a5fa" stroke-width="1.2"/>
-  <text x="524" y="212" text-anchor="middle" class="cardTitle">Express TS API</text>
-  <text x="524" y="232" text-anchor="middle" class="cardSub">Node 20 · Non-root</text>
-  <text x="524" y="250" text-anchor="middle" class="cardSub">Zod · Pino JSON Logs</text>
-  <text x="524" y="268" text-anchor="middle" class="cardSub">/health · /ready :5000</text>
+  <!-- API Blue-Green Containers -->
+  <rect x="444" y="182" width="160" height="52" rx="10" fill="#1d4ed8" stroke="#60a5fa" stroke-width="1.2"/>
+  <text x="524" y="205" text-anchor="middle" class="cardTitle">api-blue (Active)</text>
+  <text x="524" y="222" text-anchor="middle" class="cardSub">Node 20 · Non-root :5000</text>
+
+  <rect x="444" y="242" width="160" height="52" rx="10" fill="#047857" stroke="#34d399" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text x="524" y="265" text-anchor="middle" class="cardTitle">api-green (Idle)</text>
+  <text x="524" y="282" text-anchor="middle" class="cardSub">Health Gate → Cutover</text>
 
   <!-- Mongo Container -->
   <rect x="634" y="182" width="142" height="112" rx="12" fill="url(#greenGrad)"/>

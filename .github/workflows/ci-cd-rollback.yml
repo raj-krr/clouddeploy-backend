@@ -1,4 +1,4 @@
-name: CI / CD with Automated Rollback
+name: CI / CD (Blue-Green + Auto-Rollback)
 
 on:
   push:
@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       rollback_tag:
-        description: "Optional image tag (commit SHA) to roll back to instead of deploying latest"
+        description: "Image tag (e.g. sha-abc123def456) to deploy/rollback to. Leave blank to roll back to previous_tag."
         required: false
         type: string
 
@@ -57,14 +57,16 @@ jobs:
           push: false
           tags: clouddeploy-backend:ci-check
 
-      - name: Validate Docker Compose syntax
+      - name: Validate Docker Compose syntax (blue & green profiles)
         env:
           MONGO_ROOT_USER: ci_root
           MONGO_ROOT_PASSWORD: ci_root_password_placeholder
           MONGO_APP_USER: ci_app
           MONGO_APP_PASSWORD: ci_app_password_placeholder
           MONGO_DB_NAME: clouddeploy
-        run: docker compose config -q
+        run: |
+          docker compose --profile blue config -q
+          docker compose --profile green config -q
 
   publish:
     name: Build & Push Image to GHCR
@@ -104,7 +106,7 @@ jobs:
             ${{ env.REGISTRY }}/${{ steps.meta.outputs.lower_image }}:latest
 
   deploy:
-    name: Deploy to EC2 (with Auto-Rollback)
+    name: Blue-Green Deploy to EC2 (Zero-Downtime + Rollback)
     needs: [ci, publish]
     if: |
       always() &&
@@ -127,24 +129,24 @@ jobs:
             echo "EC2 secrets (EC2_HOST, EC2_USER, EC2_SSH_KEY) not set yet; skipping SSH deploy."
           fi
 
-      - name: Determine target image tag
+      - name: Resolve target image & tag
         id: target
         if: steps.check_secrets.outputs.configured == 'true'
         run: |
           LOWER_IMAGE="$(echo "${{ env.IMAGE_NAME }}" | tr '[:upper:]' '[:lower:]')"
-          if [[ -n "${{ inputs.rollback_tag }}" ]]; then
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
             TAG="${{ inputs.rollback_tag }}"
             MODE="manual_rollback"
           else
             TAG="${{ needs.publish.outputs.image_tag }}"
-            MODE="deploy"
+            MODE="blue_green_deploy"
           fi
           echo "lower_image=${LOWER_IMAGE}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "mode=${MODE}" >> "$GITHUB_OUTPUT"
-          echo "Target: ${REGISTRY}/${LOWER_IMAGE}:${TAG} (${MODE})"
+          echo "Mode: ${MODE} | Target: ${REGISTRY}/${LOWER_IMAGE}:${TAG:-<previous_tag>}"
 
-      - name: Deploy over SSH with health gate and automatic rollback
+      - name: Execute Blue-Green deployment over SSH
         if: steps.check_secrets.outputs.configured == 'true'
         uses: appleboy/ssh-action@v1.2.0
         env:
@@ -163,64 +165,26 @@ jobs:
             set -euo pipefail
             cd /opt/clouddeploy
 
+            # Sync compose, nginx config, and deploy script with latest main commit
+            if [[ -d .git ]]; then
+              git fetch origin main
+              git checkout --force main
+              git reset --hard origin/main
+            fi
+
             echo "${GHCR_TOKEN}" | docker login ghcr.io -u "${GHCR_USER}" --password-stdin
 
-            PREVIOUS_TAG=""
-            if [[ -f .last_healthy_tag ]]; then
-              PREVIOUS_TAG="$(cat .last_healthy_tag)"
-            fi
-            echo "Previous healthy tag: ${PREVIOUS_TAG:-<none>}"
-            echo "Deploying (${DEPLOY_MODE}): ${TARGET_IMAGE}:${TARGET_TAG}"
-
-            wait_for_ready() {
-              local port="${HTTP_PORT:-8080}"
-              for i in $(seq 1 18); do
-                code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${port}/ready" || true)"
-                if [[ "${code}" == "200" ]]; then
-                  echo "Readiness probe passed (HTTP 200) on attempt ${i}."
-                  return 0
-                fi
-                echo "Waiting for /ready (attempt ${i}/18, got HTTP ${code})..."
-                sleep 5
-              done
-              return 1
-            }
-
-            if [[ -f .env ]]; then
-              set -a
-              # shellcheck disable=SC1091
-              source .env
-              set +a
-            fi
-
-            export API_IMAGE="${TARGET_IMAGE}"
-            export IMAGE_TAG="${TARGET_TAG}"
-            docker compose pull api
-            docker compose up -d --no-deps --remove-orphans api
-
-            if wait_for_ready; then
-              echo "${TARGET_TAG}" > .last_healthy_tag
-              echo "Deployment succeeded! Updated .last_healthy_tag=${TARGET_TAG}"
-              docker image prune -f >/dev/null 2>&1 || true
-              exit 0
-            fi
-
-            echo "ERROR: Readiness check failed for ${TARGET_TAG}!"
-            docker logs --tail 40 clouddeploy-api || true
-
-            if [[ -n "${PREVIOUS_TAG}" && "${PREVIOUS_TAG}" != "${TARGET_TAG}" ]]; then
-              echo "Rolling back to previous healthy tag: ${PREVIOUS_TAG}"
-              export API_IMAGE="${TARGET_IMAGE}"
-              export IMAGE_TAG="${PREVIOUS_TAG}"
-              docker compose pull api
-              docker compose up -d --no-deps api
-              if wait_for_ready; then
-                echo "Automatic rollback to ${PREVIOUS_TAG} succeeded!"
+            RESOLVED_TAG="${TARGET_TAG}"
+            if [[ -z "${RESOLVED_TAG}" && "${DEPLOY_MODE}" == "manual_rollback" ]]; then
+              if [[ -f .deploy-state/previous_tag ]]; then
+                RESOLVED_TAG="$(cat .deploy-state/previous_tag)"
+                echo "Manual rollback resolved previous_tag=${RESOLVED_TAG}"
               else
-                echo "CRITICAL: Rollback readiness check also failed! Immediate intervention required."
+                echo "ERROR: No rollback_tag provided and .deploy-state/previous_tag not found." >&2
+                exit 1
               fi
-            else
-              echo "No previous healthy tag available for automatic rollback."
             fi
 
-            exit 1
+            # Zero-downtime Blue-Green rollout with pre-switch & post-switch rollback gates
+            chmod +x scripts/deploy-blue-green.sh
+            bash scripts/deploy-blue-green.sh "${TARGET_IMAGE}" "${RESOLVED_TAG}"

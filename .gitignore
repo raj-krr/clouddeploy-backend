@@ -10,11 +10,13 @@ coverage/
 .env.*
 !.env.example
 
-# Logs & local backups
+# Logs, local backups & blue-green runtime state
 logs/
 *.log
 backups/
 *.archive.gz
+.deploy-state/
+nginx/upstream/active.conf
 *.pem
 *.key
 

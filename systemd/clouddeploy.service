@@ -1,5 +1,5 @@
 [Unit]
-Description=CloudDeploy Docker Compose Application Stack
+Description=CloudDeploy Docker Compose Stack (Blue-Green Aware)
 Requires=docker.service
 After=docker.service network-online.target
 Wants=network-online.target
@@ -8,9 +8,8 @@ Wants=network-online.target
 Type=oneshot
 RemainAfterExit=yes
 WorkingDirectory=/opt/clouddeploy
-ExecStart=/usr/bin/docker compose up -d --remove-orphans
-ExecStop=/usr/bin/docker compose down
-ExecReload=/usr/bin/docker compose up -d --remove-orphans
+ExecStart=/bin/bash -c 'COLOR=$(cat .deploy-state/active_color 2>/dev/null || echo blue); TAG=$(cat .deploy-state/active_tag 2>/dev/null || echo latest); export BLUE_TAG="$TAG" GREEN_TAG="$TAG"; /usr/bin/docker compose --profile "$COLOR" up -d --remove-orphans mongo nginx "api-${COLOR}"'
+ExecStop=/usr/bin/docker compose --profile blue --profile green down
 TimeoutStartSec=180
 
 [Install]

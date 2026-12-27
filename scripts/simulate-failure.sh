@@ -8,7 +8,16 @@ set -euo pipefail
 #   3. API container crash (docker kill) -> Docker restart policy auto-recovers
 
 BASE_URL="${BASE_URL:-http://127.0.0.1}"
-API_CONTAINER="${API_CONTAINER:-clouddeploy-api}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+if [[ -z "${API_CONTAINER:-}" ]]; then
+  if [[ -f "${PROJECT_DIR}/.deploy-state/active_color" ]]; then
+    ACTIVE_COLOR="$(cat "${PROJECT_DIR}/.deploy-state/active_color")"
+    API_CONTAINER="clouddeploy-api-${ACTIVE_COLOR}"
+  else
+    API_CONTAINER="clouddeploy-api-blue"
+  fi
+fi
 MONGO_CONTAINER="${MONGO_CONTAINER:-clouddeploy-mongo}"
 
 echo "=== [1/4] Baseline health & readiness ==="
